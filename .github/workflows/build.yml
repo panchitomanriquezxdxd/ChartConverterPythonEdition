@@ -1,0 +1,203 @@
+name: Build ChartConverter (APK, EXE, IPA, Linux)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # ------------------------------------------------------------------ Windows 10/11 (.exe)
+  windows:
+    name: Windows .exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias
+        run: python -m pip install --upgrade pip pyinstaller customtkinter pillow
+
+      - name: Crear icon.ico a partir de icon.png
+        run: >
+          python -c "from PIL import Image;
+          Image.open('icon.png').convert('RGBA').save('icon.ico',
+          sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+
+      - name: Compilar con PyInstaller
+        run: >
+          pyinstaller --noconfirm --onefile --windowed
+          --name ChartConverter
+          --icon icon.ico
+          --collect-all customtkinter
+          --add-data "icon.png;."
+          chart_converter.py
+
+      - name: Renombrar
+        shell: pwsh
+        run: Copy-Item dist/ChartConverter.exe ChartConverter-Windows-x64.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChartConverter-Windows
+          path: ChartConverter-Windows-x64.exe
+
+  # ------------------------------------------------------------------ Linux (binario + tar.gz)
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-22.04 # glibc antigua = el binario corre en más distros
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar tkinter del sistema
+        run: sudo apt-get update && sudo apt-get install -y python3-tk tk-dev
+
+      - name: Instalar dependencias
+        run: python -m pip install --upgrade pip pyinstaller customtkinter pillow
+
+      - name: Compilar con PyInstaller
+        run: |
+          pyinstaller --noconfirm --onefile --windowed \
+            --name ChartConverter \
+            --collect-all customtkinter \
+            --add-data "icon.png:." \
+            chart_converter.py
+
+      - name: Empaquetar
+        run: |
+          chmod +x dist/ChartConverter
+          mkdir -p pkg
+          cp dist/ChartConverter icon.png pkg/
+          tar -czf ChartConverter-Linux-x64.tar.gz -C pkg .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChartConverter-Linux
+          path: ChartConverter-Linux-x64.tar.gz
+
+  # ------------------------------------------------------------------ Android (APK universal)
+  android:
+    name: Android APK universal
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Dependencias del sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip autoconf automake libtool \
+            pkg-config zlib1g-dev libncurses5-dev libffi-dev libssl-dev \
+            libltdl-dev cmake
+
+      - name: Instalar Buildozer
+        run: python -m pip install --upgrade pip buildozer "cython<3"
+
+      - name: Preparar carpeta mobile
+        run: cp chart_converter.py icon.png mobile/
+
+      - name: Caché de Buildozer / SDK / NDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            mobile/.buildozer
+          key: buildozer-${{ runner.os }}-${{ hashFiles('mobile/buildozer.spec') }}
+          restore-keys: buildozer-${{ runner.os }}-
+
+      - name: Compilar APK (arm64-v8a + armeabi-v7a)
+        working-directory: mobile
+        run: buildozer -v android debug
+
+      - name: Renombrar
+        run: cp mobile/bin/*.apk ChartConverter-Android-universal.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChartConverter-Android
+          path: ChartConverter-Android-universal.apk
+
+  # ------------------------------------------------------------------ iOS (.ipa sin firmar)
+  ios:
+    name: iOS .ipa (sin firmar)
+    runs-on: macos-14
+    continue-on-error: true # si falla, no bloquea el resto ni el release
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Dependencias
+        run: |
+          brew install autoconf automake libtool pkg-config
+          python -m pip install --upgrade pip kivy-ios cython
+
+      - name: Preparar carpeta mobile
+        run: cp chart_converter.py icon.png mobile/
+
+      - name: Compilar python3 + kivy para iOS
+        run: toolchain build python3 kivy
+
+      - name: Crear proyecto Xcode
+        run: toolchain create chartconverter "$PWD/mobile"
+
+      - name: Compilar .app sin firmar
+        run: |
+          xcodebuild \
+            -project chartconverter-ios/chartconverter.xcodeproj \
+            -scheme chartconverter \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+
+      - name: Empaquetar .ipa
+        run: |
+          APP=$(find build/Build/Products -maxdepth 3 -name "*.app" | head -n 1)
+          echo "App encontrada: $APP"
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qr ChartConverter-iOS-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChartConverter-iOS
+          path: ChartConverter-iOS-unsigned.ipa
+
+  # ------------------------------------------------------------------ Release (solo al subir un tag vX.Y.Z)
+  release:
+    name: Publicar release
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled()
+    needs: [windows, linux, android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
