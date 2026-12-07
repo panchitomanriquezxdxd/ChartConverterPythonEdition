@@ -121,8 +121,7 @@ jobs:
           path: |
             ~/.buildozer
             mobile/.buildozer
-          key: buildozer-${{ runner.os }}-${{ hashFiles('mobile/buildozer.spec') }}
-          restore-keys: buildozer-${{ runner.os }}-
+          key: buildozer-v2-${{ runner.os }}-${{ hashFiles('mobile/buildozer.spec') }}
 
       # Buildozer elige la build-tools más nueva que lista sdkmanager (una "rc" que
       # no se puede instalar) y falla al no encontrar aidl. Se deja que descargue
@@ -132,7 +131,7 @@ jobs:
         run: |
           buildozer -v android debug || echo "Primer intento terminado (se esperaba el fallo de aidl)"
           SDK="$HOME/.buildozer/android/platform/android-sdk"
-          yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" "build-tools;34.0.0" "platforms;android-34"
+          yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" "build-tools;34.0.0" "platforms;android-33"
 
       - name: Compilar APK (arm64-v8a + armeabi-v7a)
         working-directory: mobile
