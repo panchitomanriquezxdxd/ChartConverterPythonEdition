@@ -1,7 +1,7 @@
 [app]
 title = Chart Converter
 package.name = chartconverter
-package.domain = com.panchito
+package.domain = me.panchitomanriquez
 
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
